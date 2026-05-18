@@ -1,0 +1,14 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16   # Postgres with pgvector pre-installed
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: rag_youtube
+    ports:
+      - "5432:5432"
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6380:6379"
