@@ -1,6 +1,6 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from app.db.models import Video, Summary
+from backend.db.models import Video, Summary
 import json
 
 async def save_summary(

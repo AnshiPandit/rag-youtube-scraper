@@ -2,7 +2,7 @@ from sqlalchemy import Column, Integer, String, Text, Float, DateTime, ForeignKe
 from sqlalchemy.orm import relationship
 from pgvector.sqlalchemy import Vector
 from datetime import datetime
-from app.db.database import Base
+from backend.db.database import Base
 
 class Video(Base):
     __tablename__ = "videos"

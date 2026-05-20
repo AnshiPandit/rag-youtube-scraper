@@ -1,10 +1,10 @@
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.services.transcript import fetch_transcript, format_transcript
-from app.services.summarizer import summarize_transcript
-from app.services.video_service import save_summary, get_all_summaries
-from app.db.database import get_db
+from backend.services.transcript import fetch_transcript, format_transcript
+from backend.services.summarizer import summarize_transcript
+from backend.services.video_service import save_summary, get_all_summaries
+from backend.db.database import get_db
 
 router = APIRouter()
 

@@ -1,5 +1,5 @@
-from app.db.database import engine, Base
-from app.db import models  # import so SQLAlchemy registers the models
+from backend.db.database import engine, Base
+from backend.db import models  # import so SQLAlchemy registers the models
 import asyncio
 
 async def init():
