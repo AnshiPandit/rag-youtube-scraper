@@ -4,19 +4,28 @@ import { api } from "../api"
 export default function History() {
   const [summaries, setSummaries] = useState([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(null)
 
   useEffect(() => {
     // useEffect runs when the component first loads
     // We fetch all summaries from the backend immediately
     api.get("/summaries")
       .then(res => setSummaries(res.data.summaries))
-      .catch(console.error)
+      .catch(err => setError(err.response?.data?.detail || "Could not load history. Is the backend running?"))
       .finally(() => setLoading(false))
   }, []) // empty [] means "run once on mount"
 
   if (loading) return (
     <div className="max-w-2xl mx-auto py-12 px-4 text-gray-500 text-sm">
       Loading history...
+    </div>
+  )
+
+  if (error) return (
+    <div className="max-w-2xl mx-auto py-12 px-4">
+      <div className="bg-red-50 text-red-700 border border-red-200 rounded-lg px-4 py-3 text-sm">
+        {error}
+      </div>
     </div>
   )
 
