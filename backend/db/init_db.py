@@ -1,3 +1,4 @@
+from sqlalchemy import text
 from backend.db.database import engine, Base
 from backend.db import models  # import so SQLAlchemy registers the models
 import asyncio
@@ -11,5 +12,4 @@ async def init():
     print("Tables created successfully.")
 
 if __name__ == "__main__":
-    from sqlalchemy import text
     asyncio.run(init())

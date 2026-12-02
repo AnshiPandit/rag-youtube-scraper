@@ -7,10 +7,12 @@ load_dotenv()
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 # the "+asyncpg" part tells SQLAlchemy to use the async driver
+if not DATABASE_URL:
+    raise RuntimeError("DATABASE_URL is not set — add it to .env")
 
 engine = create_async_engine(
     DATABASE_URL,
-    echo=True,       # logs every SQL query — helpful while learning, turn off in prod
+    echo=os.getenv("SQL_ECHO", "false").lower() == "true",  # set SQL_ECHO=true to log every query
     pool_size=5,     # keep 5 connections open at all times
     max_overflow=10  # allow up to 10 extra connections under heavy load
 )

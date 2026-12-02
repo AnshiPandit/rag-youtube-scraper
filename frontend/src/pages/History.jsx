@@ -40,6 +40,10 @@ export default function History() {
         <div className="space-y-8">
           {summaries.map(s => (
             <div key={s.id} className="border border-gray-200 rounded-xl p-5">
+              {s.title && (
+                <h2 className="text-base font-semibold text-gray-900">{s.title}</h2>
+              )}
+              {s.channel && <p className="text-xs text-gray-500 mb-1">{s.channel}</p>}
               <a
                 href={s.url}
                 target="_blank"

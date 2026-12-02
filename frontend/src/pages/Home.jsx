@@ -57,6 +57,21 @@ export default function Home() {
       {/* Result */}
       {result && (
         <div className="space-y-6">
+          {result.title && (
+            <div>
+              <h2 className="text-xl font-semibold text-gray-900">{result.title}</h2>
+              {result.channel && <p className="text-sm text-gray-500">{result.channel}</p>}
+              <a
+                href={result.url}
+                target="_blank"
+                rel="noreferrer"
+                className="text-blue-600 text-sm hover:underline break-all"
+              >
+                {result.url}
+              </a>
+            </div>
+          )}
+
           <div>
             <h2 className="text-lg font-semibold text-gray-800 mb-2">Summary</h2>
             <p className="text-gray-600 text-sm leading-relaxed">{result.summary}</p>

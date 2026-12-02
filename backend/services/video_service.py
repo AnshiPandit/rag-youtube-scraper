@@ -1,58 +1,124 @@
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
-from backend.db.models import Video, Summary
 import json
+import asyncio
+from sqlalchemy import select, func
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from backend.db.models import Video, Summary, Chunk
+from backend.services.chunker import chunk_transcript
+from backend.services.embedder import embed_texts
+
+
+def _summary_to_dict(s: Summary, video: Video) -> dict:
+    return {
+        "id": s.id,
+        "url": s.url,
+        "title": video.title,
+        "channel": video.channel,
+        "summary": s.summary_text,
+        "key_moments": json.loads(s.key_moments),
+        "created_at": s.created_at.isoformat(),
+    }
+
+
+async def get_summary_by_video_id(db: AsyncSession, video_id: str) -> dict | None:
+    # Dedupe by YouTube video ID, not raw URL — youtu.be/x and watch?v=x&t=30s are the same video
+    result = await db.execute(
+        select(Summary)
+        .join(Video)
+        .where(Video.video_id == video_id)
+        .options(selectinload(Summary.video))  # async sessions can't lazy-load relationships
+    )
+    summary = result.scalar_one_or_none()
+    return _summary_to_dict(summary, summary.video) if summary else None
+
+
+async def get_or_create_video(
+    db: AsyncSession,
+    video_id: str,
+    url: str,
+    title: str | None = None,
+    channel: str | None = None,
+) -> Video:
+    result = await db.execute(select(Video).where(Video.video_id == video_id))
+    video = result.scalar_one_or_none()
+    if video is None:
+        video = Video(video_id=video_id, url=url)
+        db.add(video)
+    video.title = title or video.title
+    video.channel = channel or video.channel
+    await db.flush()  # assigns video.id without committing yet
+    return video
+
+
+async def has_chunks(db: AsyncSession, video: Video) -> bool:
+    result = await db.execute(select(func.count(Chunk.id)).where(Chunk.video_id == video.id))
+    return result.scalar() > 0
+
+
+async def store_chunks(db: AsyncSession, video: Video, transcript) -> int:
+    # Don't re-embed a video we've already processed
+    if await has_chunks(db, video):
+        return 0
+
+    chunks = chunk_transcript(transcript)
+    texts = [c["text"] for c in chunks]
+
+    # Embedding is CPU-heavy. Running it directly would freeze FastAPI's event
+    # loop (no other request could be served meanwhile), so we push it to a
+    # separate thread. In Week 2's ARQ worker this moves out of the API entirely.
+    vectors = await asyncio.to_thread(embed_texts, texts)
+
+    db.add_all([
+        Chunk(
+            video_id=video.id,
+            text=c["text"],
+            start_time=c["start_time"],
+            embedding=vec,
+        )
+        for c, vec in zip(chunks, vectors)
+    ])
+    await db.flush()  # get_db() commits chunks + summary together at the end of the request
+    return len(chunks)
+
 
 async def save_summary(
-    db: AsyncSession,
-    url: str,
-    summary_text: str,
-    key_moments: list[dict]
-) -> Summary:
-    # Check if this video URL was already summarized
-    # If yes, return the existing one — don't duplicate
-    existing = await db.execute(
-        select(Summary).where(Summary.url == url)
-    )
-    existing_summary = existing.scalar_one_or_none()
-    if existing_summary:
-        return existing_summary
-
-    # Create a minimal Video record first (we'll enrich this in Week 2)
-    video = Video(
-        video_id=url.split("v=")[-1],  # extract video ID from URL
-        url=url,
-    )
-    db.add(video)
-    await db.flush()  # flush assigns video.id without committing the transaction yet
-    # Why flush and not commit? Because if the Summary insert below fails,
-    # we want the whole thing to roll back — not leave an orphaned Video row
+    db: AsyncSession, video: Video, summary_text: str, key_moments: list[dict]
+) -> dict:
+    existing = await db.execute(select(Summary).where(Summary.video_id == video.id))
+    found = existing.scalar_one_or_none()
+    if found:
+        return _summary_to_dict(found, video)
 
     summary = Summary(
         video_id=video.id,
-        url=url,
+        url=video.url,
         summary_text=summary_text,
-        key_moments=json.dumps(key_moments),  # serialize list → JSON string
+        key_moments=json.dumps(key_moments),
     )
     db.add(summary)
-    await db.commit()
-    return summary
+    await db.flush()
+    return _summary_to_dict(summary, video)
+
+
+async def search_chunks(db: AsyncSession, query_vector: list[float], k: int = 5):
+    distance = Chunk.embedding.cosine_distance(query_vector)
+    result = await db.execute(
+        select(Chunk, Video.url, distance.label("distance"))
+        .join(Video, Chunk.video_id == Video.id)
+        .order_by(distance)   # smallest distance = most similar
+        .limit(k)
+    )
+    return [
+        {"text": c.text, "start_time": c.start_time, "url": url, "distance": float(d)}
+        for c, url, d in result.all()
+    ]
 
 
 async def get_all_summaries(db: AsyncSession) -> list[dict]:
     result = await db.execute(
-        select(Summary).order_by(Summary.created_at.desc())
-        # most recent first
+        select(Summary)
+        .options(selectinload(Summary.video))
+        .order_by(Summary.created_at.desc())  # most recent first
     )
-    summaries = result.scalars().all()
-
-    return [
-        {
-            "id": s.id,
-            "url": s.url,
-            "summary": s.summary_text,
-            "key_moments": json.loads(s.key_moments),  # deserialize JSON string → list
-            "created_at": s.created_at.isoformat(),
-        }
-        for s in summaries
-    ]
+    return [_summary_to_dict(s, s.video) for s in result.scalars().all()]

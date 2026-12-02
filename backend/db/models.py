@@ -1,8 +1,13 @@
 from sqlalchemy import Column, Integer, String, Text, Float, DateTime, ForeignKey
 from sqlalchemy.orm import relationship
 from pgvector.sqlalchemy import Vector
-from datetime import datetime
+from datetime import datetime, timezone
 from backend.db.database import Base
+
+
+def utcnow():
+    # datetime.utcnow() is deprecated; columns are naive timestamps, so drop tzinfo
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 class Video(Base):
     __tablename__ = "videos"
@@ -12,7 +17,7 @@ class Video(Base):
     title = Column(String)
     channel = Column(String)
     url = Column(String)
-    ingested_at = Column(DateTime, default=datetime.utcnow)
+    ingested_at = Column(DateTime, default=utcnow)
 
     chunks = relationship("Chunk", back_populates="video", cascade="all, delete")
     summary = relationship("Summary", back_populates="video", uselist=False)
@@ -35,10 +40,10 @@ class Summary(Base):
     __tablename__ = "summaries"
 
     id = Column(Integer, primary_key=True)
-    video_id = Column(Integer, ForeignKey("videos.id"), nullable=False)
+    video_id = Column(Integer, ForeignKey("videos.id"), nullable=False, unique=True)
     url = Column(String, nullable=False)
     summary_text = Column(Text, nullable=False)
     key_moments = Column(Text, nullable=False)  # stored as JSON string
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
 
     video = relationship("Video", back_populates="summary")
