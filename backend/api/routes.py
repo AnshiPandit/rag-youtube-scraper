@@ -1,4 +1,9 @@
 import asyncio
+from fastapi import Request
+from sqlalchemy import select
+from backend.db.models import Video, Chunk
+from backend.services.crawler import list_channel_videos
+from arq.jobs import Job, JobStatus
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,11 +15,80 @@ from backend.services.video_service import (
 )
 from backend.db.database import get_db
 
-router = APIRouter()
+router = APIRouter()  # must exist before any @router.post / @router.get below
+
+
+class ChannelIngestRequest(BaseModel):
+    url: str
+    limit: int = 10
+
+@router.post("/ingest/channel", status_code=202)
+async def ingest_channel(
+    body: ChannelIngestRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    limit = min(body.limit, 50)  # safety cap
+
+    # yt-dlp is blocking, so run it in a thread
+    try:
+        videos = await asyncio.to_thread(list_channel_videos, body.url, limit)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Could not read channel: {e}")
+
+    # Skip videos we've already ingested (they have chunks in the DB)
+    result = await db.execute(
+        select(Video.video_id).join(Chunk, Chunk.video_id == Video.id).distinct()
+    )
+    already_done = set(result.scalars().all())
+
+    job_ids, skipped = [], 0
+    for v in videos:
+        if v["video_id"] in already_done:
+            skipped += 1
+            continue
+        job = await request.app.state.redis.enqueue_job(
+            "ingest_video", v["url"], v["title"], v["channel"]
+        )
+        job_ids.append(job.job_id)
+
+    return {
+        "videos_found": len(videos),
+        "queued": len(job_ids),
+        "already_ingested": skipped,
+        "job_ids": job_ids,
+    }
+
+
+class IngestRequest(BaseModel):
+    url: str
 
 class SummarizeRequest(BaseModel):
     url: str
 
+@router.post("/ingest/video", status_code=202)
+async def ingest_video_endpoint(body: IngestRequest, request: Request):
+    url = body.url.strip()
+    if not extract_video_id(url):
+        # Reject bad links now instead of queueing a job that's bound to fail
+        raise HTTPException(status_code=400, detail=f"Not a valid YouTube URL: {url}")
+    # "ingest_video" is the function name from tasks.py, as a string.
+    job = await request.app.state.redis.enqueue_job("ingest_video", url)
+    return {"job_id": job.job_id, "status": "queued"}
+
+
+@router.get("/jobs/{job_id}")
+async def job_status(job_id: str, request: Request):
+    job = Job(job_id, request.app.state.redis)
+    status = await job.status()
+    response = {"job_id": job_id, "status": status.value}
+
+    if status == JobStatus.complete:
+        info = await job.result_info()
+        response["success"] = info.success
+        response["result"] = info.result if info.success else str(info.result)
+
+    return response
 
 @router.post("/summarize")
 async def summarize(request: SummarizeRequest, db: AsyncSession = Depends(get_db)):
@@ -27,7 +101,7 @@ async def summarize(request: SummarizeRequest, db: AsyncSession = Depends(get_db
     if existing:
         # Summaries saved before chunking existed have no chunks yet — backfill them
         # (no Gemini call needed, only the transcript)
-        video = await get_or_create_video(db, video_id, url)
+        video = await get_or_create_video(db, url)
         if not await has_chunks(db, video):
             try:
                 transcript = await asyncio.to_thread(fetch_transcript, video_id)
@@ -53,7 +127,7 @@ async def summarize(request: SummarizeRequest, db: AsyncSession = Depends(get_db
         raise HTTPException(status_code=500, detail=f"Gemini error: {str(e)}")
 
     info = await info_task
-    video = await get_or_create_video(db, video_id, url, info["title"], info["channel"])
+    video = await get_or_create_video(db, url, info["title"], info["channel"])
     await store_chunks(db, video, transcript)
     return await save_summary(db, video, result["summary"], result["key_moments"])
 

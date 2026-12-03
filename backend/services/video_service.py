@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from backend.db.models import Video, Summary, Chunk
+from backend.services.transcript import extract_video_id
 from backend.services.chunker import chunk_transcript
 from backend.services.embedder import embed_texts
 
@@ -34,20 +35,24 @@ async def get_summary_by_video_id(db: AsyncSession, video_id: str) -> dict | Non
 
 
 async def get_or_create_video(
-    db: AsyncSession,
-    video_id: str,
-    url: str,
-    title: str | None = None,
-    channel: str | None = None,
+    db: AsyncSession, url: str, title: str | None = None, channel: str | None = None
 ) -> Video:
-    result = await db.execute(select(Video).where(Video.video_id == video_id))
+    yt_id = extract_video_id(url)
+    if not yt_id:
+        raise ValueError(f"Not a valid YouTube URL: {url}")
+    result = await db.execute(select(Video).where(Video.video_id == yt_id))
     video = result.scalar_one_or_none()
-    if video is None:
-        video = Video(video_id=video_id, url=url)
-        db.add(video)
-    video.title = title or video.title
-    video.channel = channel or video.channel
-    await db.flush()  # assigns video.id without committing yet
+    if video:
+        # fill in metadata if we didn't have it before
+        if title and not video.title:
+            video.title = title
+        if channel and not video.channel:
+            video.channel = channel
+        return video
+
+    video = Video(video_id=yt_id, url=url, title=title, channel=channel)
+    db.add(video)
+    await db.flush()
     return video
 
 
